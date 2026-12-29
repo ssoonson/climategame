@@ -1,6 +1,15 @@
 const SUPABASE_URL = String(window.CLIMATE_CONFIG?.SUPABASE_URL || "").replace(/\/$/, "");
 const SUPABASE_PUBLISHABLE_KEY = String(window.CLIMATE_CONFIG?.SUPABASE_PUBLISHABLE_KEY || "");
-const API_URL = SUPABASE_URL ? `${SUPABASE_URL}/functions/v1/climate-api` : "";
+const practice = new URLSearchParams(location.search).has('demo');
+if(practice){
+ document.querySelector('#screen-start .eyebrow').textContent='개인 연습 · 이 기기에만 저장';
+ document.querySelector('#screen-profile .muted').textContent='실명은 쓰지 마세요. 순위는 이 기기의 연습 기록으로만 계산해요.';
+ const download=document.createElement('button');download.type='button';download.className='primary';download.textContent='내 탐험 기록 저장';
+ download.onclick=()=>{if(!state.result)return;const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({result:state.result,responses:state.responses},null,2)],{type:'application/json'}));a.download='기후탐험기록.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+ document.querySelector('#submit-status').after(download);
+}
+const pendingKey=practice?'climatePracticePending':'climatePendingResult';
+const API_URL = !practice && SUPABASE_URL ? `${SUPABASE_URL}/functions/v1/climate-api` : "";
 
 const CLIMATES = [
   {id:"tropical",name:"열대",icon:"🌴",tone:"#0b725b",story:"뜨거운 햇빛과 많은 비가 만드는 숲에서 첫 번째 코어를 찾아요."},
@@ -78,7 +87,7 @@ function calculateResult(){
   const explorationScore=Math.min(1000,Math.round(accuracy*4+(first/Math.max(1,total))*200+(state.visited.length/4)*150+(state.bossComplete?100:0)+Math.min(achievements.length,5)/5*100+(state.hp/5)*50));
   return {gameSessionId:state.gameSessionId,...state.profile,character:state.character.name,level:state.level,exp:state.exp,gold:state.gold,totalQuestions:total,firstTryCorrect:first,totalWrong:state.wrong,accuracy,visitedClimates:state.visited.map(id=>CLIMATES.find(c=>c.id===id).name),climateScores,achievements,playTime:Math.round((Date.now()-state.startedAt)/1000),completedAt:new Date().toISOString(),remainingHp:state.hp,bossComplete:state.bossComplete,explorationScore,responses:state.responses};
 }
-function finishGame(){state.result=calculateResult();localStorage.setItem("climatePendingResult",JSON.stringify(state.result));renderResult();screen('result');submitResult()}
+function finishGame(){state.result=calculateResult();localStorage.setItem(pendingKey,JSON.stringify(state.result));renderResult();screen('result');submitResult()}
 function renderResult(){
   const r=state.result;$('#result-subtitle').textContent=`${r.nickname} 탐험대원, 자연환경과 생활의 연결을 멋지게 찾아냈어요.`;
   $('#result-summary').innerHTML=[["탐험 점수",`${r.explorationScore}점`],["정답률",`${Math.round(r.accuracy)}%`],["첫 시도 성공",`${r.firstTryCorrect} / ${r.totalQuestions}`],["탐험 지역",`${r.visitedClimates.length}개`],["획득 업적",`${r.achievements.length}개`]].map(x=>`<div class="stat"><small>${x[0]}</small><b>${x[1]}</b></div>`).join("");
@@ -93,7 +102,7 @@ function localApi(action,data){
   if(action==="getPublicSettings")return Promise.resolve(settings);return Promise.reject(new Error("config.js에 Supabase 연결 정보를 설정해 주세요."))
 }
 function rankSort(a,b){return b.explorationScore-a.explorationScore||b.firstTryCorrect-a.firstTryCorrect||b.accuracy-a.accuracy}
-async function submitResult(){const box=$('#submit-status');box.textContent="⏳ 탐험 결과를 선생님에게 전송하고 있어요...";try{const data=await api("saveResult",{result:state.result,responses:state.responses});localStorage.removeItem("climatePendingResult");box.textContent=data.demo?"✅ 이 기기에 결과를 저장했습니다. config.js에 Supabase를 연결하면 선생님에게 전달됩니다.":"✅ 탐험 결과가 선생님에게 전달되었습니다!";$('#retry-submit').classList.add('hidden')}catch(e){box.textContent="⚠️ 결과가 기기에 임시 저장되었습니다. 인터넷 연결을 확인한 뒤 다시 전송해 주세요.";$('#retry-submit').classList.remove('hidden')}}
+async function submitResult(){const box=$('#submit-status');box.textContent=practice?"이 기기에 저장 중…":"⏳ 탐험 결과를 선생님에게 전송하고 있어요...";try{const data=await api("saveResult",{result:state.result,responses:state.responses});localStorage.removeItem(pendingKey);box.textContent=data.demo?"✅ 이 기기에 결과를 저장했습니다. config.js에 Supabase를 연결하면 선생님에게 전달됩니다.":"✅ 탐험 결과가 선생님에게 전달되었습니다!";$('#retry-submit').classList.add('hidden')}catch(e){box.textContent="⚠️ 결과가 기기에 임시 저장되었습니다. 인터넷 연결을 확인한 뒤 다시 전송해 주세요.";$('#retry-submit').classList.remove('hidden')}}
 async function showRanking(){screen('ranking');$('#ranking-title').textContent=`🏆 ${state.profile.className} 탐험 랭킹`;$('#ranking-list').innerHTML='<p class="muted">랭킹을 불러오는 중...</p>';try{const data=await api("getRanking",{className:state.profile.className,gameSessionId:state.gameSessionId});renderRanking(data)}catch(e){$('#ranking-list').innerHTML=`<p class="muted">랭킹을 불러오지 못했습니다. ${escapeHtml(e.message)}</p>`}}
 function renderRanking(data){const all=data.rows||[],limit=Number(data.settings?.rankingLimit||settings.rankingLimit||10),top=limit===999?all:all.slice(0,limit);let view=[...top];const me=all.find(r=>r.isMe);if(me&&!view.some(r=>r.isMe))view.push({separator:true},me);$('#ranking-list').innerHTML=view.length?view.map(r=>r.separator?'<div class="ellipsis">•••</div>':`<div class="rank-row ${r.rank<=3?'top':''} ${r.isMe?'me':''}"><span class="rank-no">${r.rank<=3?["🥇","🥈","🥉"][r.rank-1]:`${r.rank}위`}</span><b>${r.isMe?'▶ ':''}${escapeHtml(r.nickname)}${r.isMe?' · 나':''}</b><span class="rank-score">${r.explorationScore}점</span></div>`).join(""):'<p class="muted">아직 등록된 탐험 결과가 없습니다.</p>'}
 
@@ -105,5 +114,5 @@ document.addEventListener('click',e=>{
 });
 $('#profile-form').addEventListener('submit',e=>{e.preventDefault();const fd=new FormData(e.currentTarget);state.profile={className:String(fd.get('className')).trim(),studentNumber:Number(fd.get('studentNumber')),nickname:String(fd.get('nickname')).trim()};if(!state.profile.className||!state.profile.nickname)return;renderCharacters();screen('character')});
 $('#character-confirm').addEventListener('click',()=>{state.startedAt=Date.now();renderMap();updateHud();screen('map')});$('#boss-button').addEventListener('click',startBoss);$('#quiz-next').addEventListener('click',nextQuestion);$('#retry-submit').addEventListener('click',submitResult);$('#ranking-button').addEventListener('click',showRanking);
-window.addEventListener('online',()=>{if(localStorage.getItem("climatePendingResult")&&state.result)submitResult()});
-(async function init(){resetState();updateHud();try{settings={...settings,...await api("getPublicSettings")};}catch(e){console.info("기본 설정을 사용합니다.")}const pending=localStorage.getItem("climatePendingResult");if(pending){toast("이전에 전송하지 못한 결과를 다시 전송합니다.");try{const saved=JSON.parse(pending);await api("saveResult",{result:saved,responses:saved.responses||[]});localStorage.removeItem("climatePendingResult");toast("이전 탐험 결과를 선생님에게 전달했습니다.")}catch(e){console.info("이전 결과는 기기에 계속 보관됩니다.")}}})();
+window.addEventListener('online',()=>{if(localStorage.getItem(pendingKey)&&state.result)submitResult()});
+(async function init(){resetState();updateHud();try{settings={...settings,...await api("getPublicSettings")};}catch(e){console.info("기본 설정을 사용합니다.")}const pending=localStorage.getItem(pendingKey);if(pending){toast("이전에 전송하지 못한 결과를 다시 전송합니다.");try{const saved=JSON.parse(pending);await api("saveResult",{result:saved,responses:saved.responses||[]});localStorage.removeItem(pendingKey);toast("이전 탐험 결과를 선생님에게 전달했습니다.")}catch(e){console.info("이전 결과는 기기에 계속 보관됩니다.")}}})();
